@@ -6,7 +6,7 @@ import stations from './routes/stations.js';
 import history from './routes/history.js';
 import reports from './routes/reports.js';
 import information from './routes/information.js';
-
+import packetsRouter from "./routes/packets.js";
 const app = express();
 
 const allowedOrigins = (process.env.CLIENT_ORIGIN || '')
@@ -45,7 +45,7 @@ app.use('/api/stations', stations);
 app.use('/api/history', history);
 app.use('/api/reports', reports);
 app.use('/api/information', information);
-
+app.use('/api/packets', packetsRouter);
 app.use((err, _req, res, _next) => {
   console.error(err);
   res.status(err.status || 500).json({ message: err.message || 'Server error' });
