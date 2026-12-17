@@ -16,7 +16,7 @@ const isValid = (r) =>
   !Number.isNaN(Date.parse(r.time_received));
 
 // POST /api/packets  (called by the base-station Python script)
-router.post('/', wrap(async (req, res) => {
+router.post('/send', wrap(async (req, res) => {
   if (req.headers['x-api-key'] !== process.env.BASESTATION_API_KEY) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
