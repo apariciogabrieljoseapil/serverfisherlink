@@ -7,10 +7,10 @@ export class HttpError extends Error {
 }
 export const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 export function must({ data, error }) {
-  //    console.log("SUPABASE_URL:", process.env.SUPABASE_URL);
-  //  console.log("KEY set?:", Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY));
-  console.error("Supabase error:", error?.cause?.code || error?.cause || error);
-  if (error) throw new Error(error.message);
+  if (error) {
+    console.error('Supabase error:', error.code, error.message, error.hint || '');
+    throw new HttpError(500, error.message);
+  }
   return data;
 }
 
