@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../supabase.js';
-import { must, wrap } from '../lib.js';
+import { wrap } from '../lib.js';
 
 const router = Router();
 
@@ -16,8 +16,9 @@ const isValid = (r) =>
   !Number.isNaN(Date.parse(r.time_received));
 
 // POST /api/packets  (called by the base-station Python script)
-router.post('/send', wrap(async (req, res) => {
-  if (req.headers['x-api-key'] !== process.env.BASESTATION_API_KEY) {
+router.post('/', wrap(async (req, res) => {
+  const key = process.env.BASESTATION_API_KEY;
+  if (!key || req.headers['x-api-key'] !== key) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
@@ -31,7 +32,12 @@ router.post('/send', wrap(async (req, res) => {
   if (bad) return res.status(400).json({ error: 'Invalid packet', packet: bad });
 
   // The aprs_packets_upsert_latest trigger updates latest_stations automatically.
-  must(await supabase.from('aprs_packets').insert(rows));
+  const { error } = await supabase.from('aprs_packets').insert(rows);
+  if (error) {
+    console.error('Supabase insert error:', error);
+    return res.status(500).json({ error: error.message });
+  }
+
   res.json({ ok: true, inserted: rows.length });
 }));
 
