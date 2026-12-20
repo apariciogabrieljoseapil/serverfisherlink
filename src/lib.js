@@ -65,7 +65,14 @@ export function statusPatchForMessage(message, info = {}) {
   return { sos_status: num(info.sos_status), help_status: num(info.help_status), not_found_status: num(info.not_found_status) };
 }
 
-export function toStation(packet, info, now) {
+const ALERT_FLAGS = {
+  active:      { sos_status: 1, help_status: 0, not_found_status: 0 },
+  help_on_way: { sos_status: 0, help_status: 1, not_found_status: 0 },
+  not_found:   { sos_status: 0, help_status: 0, not_found_status: 1 }
+};
+const NO_ALERT = { sos_status: 0, help_status: 0, not_found_status: 0 };
+
+export function toStation(packet, info, now, alert = null) {
   const last = new Date(packet.time_received).getTime();
   const gap = (now - last) / 60000;
   return {
@@ -83,7 +90,11 @@ export function toStation(packet, info, now) {
     engine_type: info?.engine_type || null,
     boat_length: info?.boat_length || null,
     last_packet_time: last,
-    ...statusPatchForMessage(packet.message, info || {}),
+    ...(alert ? ALERT_FLAGS[alert.status] : NO_ALERT),
+    sos_since: alert?.triggered_at ?? null,
+    sos_packet_count: alert?.packet_count ?? 0,
+    sos_latitude: alert?.latitude ?? null,
+    sos_longitude: alert?.longitude ?? null,
     time_gap_minutes: gap,
     is_delayed: gap > 20
   };

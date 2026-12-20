@@ -10,21 +10,30 @@
   let cache = { payload: null, at: 0, inflight: null };
 
   async function buildLatest() {
-    const [latest, info] = await Promise.all([
-      supabase.from('latest_stations').select('*')
-        .order('time_received', { ascending: false }).limit(1000),
-      supabase.from('information').select('*')
-    ]);
+  const [latest, info, alerts] = await Promise.all([
+    supabase.from('latest_stations').select('*')
+      .order('time_received', { ascending: false }).limit(1000),
+    supabase.from('information').select('*'),
+    supabase.from('sos_alerts').select('*').neq('status', 'safe')
+  ]);
 
-    const byCallsign = new Map(must(info).map((r) => [r.callsign, r]));
-    const rows = must(latest).filter((p) => byCallsign.has(p.sender)).slice(0, 100);
-    const now = Date.now();
+  const byCallsign = new Map(must(info).map((r) => [r.callsign, r]));
+  const alertBySender = new Map(must(alerts).map((a) => [a.sender, a]));
 
-    return {
-      stations: rows.map((p) => toStation(p, byCallsign.get(p.sender), now)),
-      count: rows.length
-    };
-  }
+  const known = must(latest).filter((p) => byCallsign.has(p.sender));
+  // stations with an open SOS always come first, then the most recent others
+  const rows = [
+    ...known.filter((p) => alertBySender.has(p.sender)),
+    ...known.filter((p) => !alertBySender.has(p.sender))
+  ].slice(0, 100);
+
+  const now = Date.now();
+  return {
+    stations: rows.map((p) =>
+      toStation(p, byCallsign.get(p.sender), now, alertBySender.get(p.sender))),
+    count: rows.length
+  };
+}
 
   router.get('/latest', wrap(async (_req, res) => {
     // 1. Fresh enough? Skip Supabase entirely.
@@ -64,40 +73,40 @@
     });
   }));
 
-  const ACTIONS = {
-    safe:     { message: 'Marked as Safe',  patch: { sos_status: 0, help_status: 0, not_found_status: 0 }, relabel: false },
-    help:     { message: 'Help on the Way', patch: { sos_status: 0, help_status: 1, not_found_status: 0 }, relabel: false },
-    notfound: { message: 'Not Found',       patch: { sos_status: 0, help_status: 0, not_found_status: 1 }, relabel: true }
-  };
+ const ACTIONS = {
+  safe:     { message: 'Marked as Safe' },
+  help:     { message: 'Help on the Way', status: 'help_on_way' },
+  notfound: { message: 'Not Found',       status: 'not_found' }
+};
 
-  router.post('/:sender/:action', requireAdmin, wrap(async (req, res) => {
-  const { sender, action } = req.params;
+router.post('/:sender/:action', requireAdmin, wrap(async (req, res) => {
+  const sender = req.params.sender.trim().toUpperCase();
+  const action = req.params.action;
   const a = ACTIONS[action];
   if (!a) throw new HttpError(404, 'Unknown action.');
 
-  const info = must(await supabase.from('information').select('id').ilike('callsign', sender).maybeSingle());
-  if (!info) throw new HttpError(404, `Sender '${sender}' not found in information table.`);
+  const open = must(await supabase.from('sos_alerts').select('id')
+    .eq('sender', sender).neq('status', 'safe').maybeSingle());
+  if (!open) throw new HttpError(409, `No open SOS for '${sender}'.`);
 
-  const last = must(await supabase.from('aprs_packets').select('*').eq('sender', sender)
-    .order('time_received', { ascending: false }).limit(1).maybeSingle());
-  if (!last) throw new HttpError(404, `No packet found for sender '${sender}'.`);
-
-  if (a.relabel) {
-    must(await supabase.from('aprs_packets').update({ message: a.message }).eq('id', last.id));
-    must(await supabase.from('latest_stations').upsert({
-      sender, latitude: last.latitude, longitude: last.longitude, time_received: last.time_received,
-      message: a.message, place: last.place, battery_percentage: last.battery_percentage
-    }, { onConflict: 'sender' }));
+  if (action === 'safe') {
+    // closes the alert, inserts "Marked as Safe"; latest_stations then follows aprs_packets again
+    must(await supabase.rpc('resolve_sos', { p_sender: sender }));
   } else {
-    must(await supabase.from('aprs_packets').insert({
-      sender, latitude: last.latitude, longitude: last.longitude,
-      time_received: new Date().toISOString(), message: a.message,
-      place: last.place, battery_percentage: last.battery_percentage
-    }));
+    must(await supabase.rpc('set_sos_status', { p_sender: sender, p_status: a.status }));
+    const last = must(await supabase.from('aprs_packets').select('*').eq('sender', sender)
+      .order('time_received', { ascending: false }).limit(1).maybeSingle());
+    if (last) {
+      // logged for the reports; the alert is still open, so the map message stays "SOS"
+      must(await supabase.from('aprs_packets').insert({
+        sender, latitude: last.latitude, longitude: last.longitude,
+        time_received: new Date().toISOString(), message: a.message,
+        place: last.place, battery_percentage: last.battery_percentage
+      }));
+    }
   }
-  must(await supabase.from('information').update(a.patch).eq('id', info.id));
 
-  cache.at = 0; // invalidate so the map reflects the change immediately, not after 5s
+  cache.at = 0; // map refreshes immediately instead of after 5 s
   res.json({ ok: true });
 }));
 

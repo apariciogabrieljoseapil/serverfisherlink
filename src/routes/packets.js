@@ -27,18 +27,23 @@ router.post('/', wrap(async (req, res) => {
     return res.status(400).json({ error: 'No packets' });
   }
 
-  const rows = packets.map(clean);
-  const bad = rows.find((r) => !isValid(r));
-  if (bad) return res.status(400).json({ error: 'Invalid packet', packet: bad });
+    const rows = packets
+    .map(clean)
+    .map((r) => ({ ...r, sender: String(r.sender || '').trim().toUpperCase() }));
 
-  // The aprs_packets_upsert_latest trigger updates latest_stations automatically.
-  const { error } = await supabase.from('aprs_packets').insert(rows);
+  const good = rows
+    .filter(isValid)
+    .sort((a, b) => new Date(a.time_received) - new Date(b.time_received)); // oldest first, newest wins in latest_stations
+
+  if (good.length === 0) return res.status(400).json({ error: 'No valid packets' });
+
+  const { error } = await supabase.from('aprs_packets').insert(good);
   if (error) {
     console.error('Supabase insert error:', error);
     return res.status(500).json({ error: error.message });
   }
 
-  res.json({ ok: true, inserted: rows.length });
+  res.json({ ok: true, inserted: good.length, skipped: rows.length - good.length });
 }));
 
 export default router;
